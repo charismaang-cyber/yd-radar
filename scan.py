@@ -8,7 +8,7 @@
 import os, re, sys, json, math, time, argparse, urllib.request
 from collections import Counter, defaultdict
 from datetime import date, datetime, timezone, timedelta
-import yt, lock, actors, discover, ott, scene
+import yt, lock, actors, discover, ott, scene, kobis
 
 if sys.stdout:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -196,8 +196,14 @@ def matcher(w):
 
 
 def risk_of(w, chans):
-    if w["k"] == "방송":
-        return "높음", "방송사 화면 — 방송사 금지 규칙"  # 빼지 않고 표시만 한다(쓸 수도 있음 — 11-05 사용자)
+    if w["k"] == "방송":  # 진입 판정은 피함으로 안 하고 표시만(쓸 수도 있음 — 11-05 사용자). «저작권 높음 빼기»를 켜면 높음은 안 보인다
+        # 12-19 사용자 자료: MBC·KBS·SBS·JTBC·조선TV 류는 상당히 위험, tvN 은 그래도 덜함(안전하다는 말 X, 비교적)
+        for pat, lv, why in CFG["risk_tv"]:
+            if re.search(pat, w["d"] or ""):
+                return lv, why
+        if (w["d"] or "?") == "?":
+            return "높음", "방송사 확인 안 됨 — 확인 전엔 지상파·종편처럼 위험으로 봄"
+        return "중간", f"{w['d']} — 지상파·종편이 아닌 채널이라 비교적 덜함 (안전하다는 뜻은 아님)"
     if w["k"] == "애니":  # 라필 책은 영화 배급사만 다룬다. 위험해도 빼지 않고 표시만 한다(쓸 수도 있음 — 11-05 사용자)
         for x, why in CFG["risk_anime"].items():
             if x.lower() in w["d"].lower():
@@ -206,11 +212,14 @@ def risk_of(w, chans):
     hit = [c for c in chans if any(x.lower() in c.lower() for x in CFG["risk_channels"])]
     if hit:
         return "높음", f"{hit[0]} 채널에 이 작품 영상이 있음 (라필 책 18쪽 더블 체크)"
+    flat = lambda s: re.sub(r"\s", "", s or "").lower()  # «넥스트 엔터테인먼트 월드»·«kt알파» 처럼 띄어쓰기·대소문자가 달라도
     for lv in ("높음", "중간"):
         for x in CFG["risk"][lv]:
-            if x.lower() in w["d"].lower():
-                why = {"HBO": "박살내기 책 저자 채널이 HBO 에 싹 쓸림", "쇼박스": "라필 책: 쇼박스는 특정 작품만 골라 지움"}.get(
-                    x, "라필 책: NEW·KT(플레이무비)·콘텐츠판다는 경고 3개를 한 번에 → 채널 삭제")
+            if flat(x) in flat(w["d"]):
+                why = {"HBO": "박살내기 책 저자 채널이 HBO 에 싹 쓸림", "쇼박스": "라필 책: 쇼박스는 특정 작품만 골라 지움",
+                       "쿠팡": "쿠팡플레이 작품 — 저작권 위험 높음",
+                       "지니": "KT 계열(스튜디오 지니·지니TV) — 단속 잘 뜨는 곳 (정말 위험)"}.get(
+                    x, "단속 잘 뜨는 곳(정말 위험): NEW·KT알파·스튜디오 지니·지니TV·콘텐츠판다 — 라필 책: 경고 3개를 한 번에 → 채널 삭제")
                 return lv, why
     if w["d"] == "?":
         return "?", "배급사 확인 필요"
@@ -825,6 +834,11 @@ def main():
                        "names": [x["n"], x["tag"]] + ([al] if al != x["n"] and len(norm(al)) >= 3 else [])})
     extra, ids = auto_works(st.get("actors"), base + dw)
     works = base + dw + extra
+    try:  # 위키백과에 배급이 없어 «?» 인 영화 → KOBIS·나무위키 배급사 (저작권 판정·«저작권 높음 빼기»가 배급사로 갈림)
+        kobis.fill(st, works, now, log)
+    except Exception as e:
+        st["err"].append(f"{today} 배급사(KOBIS): {type(e).__name__} {e}"[:200])
+        log(f"배급사(KOBIS) 못 채움: {e}")
     order = {True: 0, "disc": 2}  # 같은 때면 배우 타이밍(때가 있음) → 고른 작품 → 자동 발굴
     def due(w):  # 수요가 약한 자동 발굴 작품은 주 1회만 다시 잰다 (키·시간 아끼기)
         r = st["works"].get(w["i"], {})
